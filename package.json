@@ -1,0 +1,12 @@
+{
+  "name": "daktar-khuji-voice-proxy",
+  "version": "1.0.0",
+  "description": "ডাক্তার খুঁজি — Claude AI Voice Search Proxy",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": "18"
+  }
+}
