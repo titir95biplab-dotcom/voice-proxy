@@ -1,126 +1,127 @@
 const https = require("https");
+const http  = require("http");
 
 const ANTHROPIC_KEY = process.env.ANTHROPIC_KEY || "";
 const PORT = process.env.PORT || 3000;
 
-const SPEC_MAP = [
-  {s:"Eye Specialist",       w:["চোখ","চক্ষু","দৃষ্টি","eye","vision","ophth","cataract","দেখতে"]},
-  {s:"Cardiologist",         w:["হার্ট","হৃদয়","হৃদ","বুকে","heart","cardiac","bp","pressure","প্রেশার","বুকব্যথা"]},
-  {s:"Pediatrician",         w:["শিশু","বাচ্চা","child","baby","infant","kids","pediatric","নবজাতক"]},
-  {s:"Orthopedist",          w:["হাড়","গিঁট","জয়েন্ট","হাঁটু","কোমর","পিঠ","bone","joint","knee","ortho","spine"]},
-  {s:"Dermatologist",        w:["চর্ম","চামড়া","ত্বক","চুলকানি","র‍্যাশ","skin","derm","allergy","rash","itch"]},
-  {s:"Dentist",              w:["দাঁত","দন্ত","মাড়ি","tooth","teeth","dental","dent","gum"]},
-  {s:"Diabetologist",        w:["ডায়াবেটিস","সুগার","diabete","sugar","diabetes","থাইরয়েড","thyroid"]},
-  {s:"Nephrologist",         w:["কিডনি","মূত্র","প্রস্রাব","kidney","nephro","renal","urine","dialysis"]},
-  {s:"Psychiatrist",         w:["মানসিক","বিষণ্নতা","psychi","mental","depression","anxiety","stress","ঘুম"]},
-  {s:"ENT Specialist",       w:["নাক","কান","গলা","টনসিল","ent","ear","nose","throat","tonsil","সাইনাস"]},
-  {s:"Gynecologist",         w:["মহিলা","স্ত্রী","প্রসব","গর্ভ","মাসিক","মেয়েদের","gynae","women","pregnancy","ডেলিভারি"]},
-  {s:"Gastroenterologist",   w:["পেট","হজম","গ্যাস","আলসার","লিভার","gastro","liver","stomach","acidity","এসিডিটি"]},
-  {s:"Oncologist",           w:["ক্যান্সার","টিউমার","cancer","tumor","oncol"]},
-  {s:"Neurologist",          w:["নিউরো","মাথাব্যথা","প্যারালাইসিস","স্ট্রোক","মৃগী","মাইগ্রেন","neuro","brain","paralysis","stroke","migraine"]},
-  {s:"Physiotherapist",      w:["ফিজিও","ফিজিওথেরাপি","physio","therapy","rehabilitation"]},
-  {s:"General Physician",    w:["সাধারণ","জ্বর","সর্দি","কাশি","ঠান্ডা","general","fever","cold","cough","flu"]},
+const SPEC_LIST = [
+  "Eye Specialist — চোখ, দৃষ্টি, ঝাপসা, eye, vision, cataract",
+  "Cardiologist — হার্ট, বুকে ব্যথা, heart, cardiac, bp, pressure",
+  "Pediatrician — শিশু, বাচ্চা, child, baby, kids",
+  "Orthopedist — হাড়, জয়েন্ট, হাঁটু, কোমর, bone, knee, ortho",
+  "Dermatologist — চর্ম, চামড়া, চুলকানি, skin, allergy, rash",
+  "Dentist — দাঁত, মাড়ি, tooth, dental",
+  "Diabetologist — ডায়াবেটিস, সুগার, diabetes, sugar, thyroid",
+  "Nephrologist — কিডনি, মূত্র, kidney, renal",
+  "Psychiatrist — মানসিক, বিষণ্নতা, mental, depression, anxiety",
+  "ENT Specialist — নাক, কান, গলা, টনসিল, ear, nose, throat",
+  "Gynecologist — মহিলা, স্ত্রী, মেয়েদের, pregnancy, gynae",
+  "Gastroenterologist — পেট, হজম, গ্যাস, লিভার, stomach, gastro",
+  "Oncologist — ক্যান্সার, টিউমার, cancer, tumor",
+  "Neurologist — নিউরো, মাথাব্যথা, স্ট্রোক, neuro, brain, stroke, migraine",
+  "Physiotherapist — ফিজিও, physio, therapy, rehab",
+  "General Physician — জ্বর, সর্দি, কাশি, fever, cold, cough, GP",
 ];
 
-const http = require("http");
+const SYSTEM = `You are a voice search assistant for "ডাক্তার খুঁজি" — a Bengali doctor search app for rural India.
+
+Extract SPECIALIST TYPE and LOCATION from the user's spoken query (Bengali, English, or mixed).
+
+Specialists available:
+${SPEC_LIST.join("\n")}
+
+Rules:
+- specialty: use EXACT English name from list above, or "" if none
+- location: the place/area/village name. Strip Bengali case suffixes:
+  "দত্তপুকুরে" → "duttapukur", "বোলপুরের" → "bolpur", "সিউড়িতে" → "siuri"
+  Return the English/transliterated form of Bengali place names when possible.
+- If user asks "কোন কোন ডাক্তার আছে" / "কে বসে" / "কোনো ডাক্তার আছে কি" — these are location queries, extract the place name
+- Map symptoms to specialist: chest pain→Cardiologist, eye problem→Eye Specialist, child fever→Pediatrician
+- Respond ONLY with JSON: {"specialty":"...","location":"..."}
+- No markdown, no explanation`;
 
 const server = http.createServer((req, res) => {
-  // CORS
   res.setHeader("Access-Control-Allow-Origin",  "*");
-  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS, GET");
+  res.setHeader("Access-Control-Allow-Methods", "POST, GET, OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type");
 
   if (req.method === "OPTIONS") { res.writeHead(204); res.end(); return; }
 
-  // Health check
+  // Health check / wake-up ping
   if (req.method === "GET") {
     res.writeHead(200, {"Content-Type":"application/json"});
-    res.end(JSON.stringify({status:"ok", app:"ডাক্তার খুঁজি Voice Proxy"}));
+    res.end(JSON.stringify({status:"ok",app:"ডাক্তার খুঁজি Voice Proxy",time:new Date().toISOString()}));
     return;
   }
 
   if (req.method !== "POST") { res.writeHead(405); res.end(); return; }
 
   let body = "";
-  req.on("data", chunk => { body += chunk; });
+  req.on("data", c => { body += c; });
   req.on("end", () => {
-    try {
-      const { text } = JSON.parse(body);
-      if (!text) { res.writeHead(400); res.end(JSON.stringify({error:"No text"})); return; }
-
-      const specList = SPEC_MAP.map(m =>
-        `${m.s} — Bengali/English keywords: ${m.w.slice(0,5).join(", ")}`
-      ).join("\n");
-
-      const systemPrompt = `You are an AI assistant for "ডাক্তার খুঁজি" — a Bengali rural doctor search app.
-
-Extract SPECIALIST TYPE and LOCATION from the user's speech (Bengali, English, or mixed dialect).
-
-Available specialist types (reply with exact English name):
-${specList}
-
-Important rules:
-- specialty: exact English name from list, or "" if not clearly mentioned
-- location: strip Bengali grammatical suffixes (এ, তে, র, এর, কে, য়, দের, তেই) from place names
-  Example: "দত্তপুকুরে" → "দত্তপুকুর", "বোলপুরের" → "বোলপুর"
-- If user describes a symptom (chest pain → Cardiologist, eye problem → Eye Specialist), map it
-- "কোন কোন ডাক্তার বসে" / "কে আছে" / "কোন ডাক্তার আছে" are location queries — extract the place
-- Respond ONLY with JSON: {"specialty":"...","location":"..."}`;
-
-      const payload = JSON.stringify({
-        model: "claude-haiku-4-5-20251001",
-        max_tokens: 150,
-        system: systemPrompt,
-        messages: [{ role: "user", content: text }]
-      });
-
-      const options = {
-        hostname: "api.anthropic.com",
-        path:     "/v1/messages",
-        method:   "POST",
-        headers: {
-          "Content-Type":      "application/json",
-          "x-api-key":         ANTHROPIC_KEY,
-          "anthropic-version": "2023-06-01",
-          "Content-Length":    Buffer.byteLength(payload)
-        }
-      };
-
-      const apiReq = https.request(options, apiRes => {
-        let data = "";
-        apiRes.on("data", c => { data += c; });
-        apiRes.on("end", () => {
-          try {
-            const parsed  = JSON.parse(data);
-            const rawText = (parsed.content?.[0]?.text || "{}").replace(/```json|```/g,"").trim();
-            const result  = JSON.parse(rawText);
-            res.writeHead(200, {"Content-Type":"application/json"});
-            res.end(JSON.stringify({
-              specialty: result.specialty || "",
-              location:  result.location  || ""
-            }));
-          } catch(e) {
-            res.writeHead(200, {"Content-Type":"application/json"});
-            res.end(JSON.stringify({specialty:"", location:""}));
-          }
-        });
-      });
-
-      apiReq.on("error", () => {
-        res.writeHead(200, {"Content-Type":"application/json"});
-        res.end(JSON.stringify({specialty:"", location:""}));
-      });
-
-      apiReq.write(payload);
-      apiReq.end();
-
-    } catch(e) {
+    let text = "";
+    try { text = JSON.parse(body).text || ""; } catch(e) {}
+    if (!text) {
       res.writeHead(400, {"Content-Type":"application/json"});
-      res.end(JSON.stringify({error:"Invalid JSON"}));
+      res.end(JSON.stringify({error:"No text", specialty:"", location:""}));
+      return;
     }
+    if (!ANTHROPIC_KEY) {
+      res.writeHead(500, {"Content-Type":"application/json"});
+      res.end(JSON.stringify({error:"API key missing", specialty:"", location:""}));
+      return;
+    }
+
+    const payload = JSON.stringify({
+      model: "claude-haiku-4-5-20251001",
+      max_tokens: 100,
+      system: SYSTEM,
+      messages: [{ role: "user", content: text }]
+    });
+
+    const options = {
+      hostname: "api.anthropic.com",
+      path:     "/v1/messages",
+      method:   "POST",
+      headers: {
+        "Content-Type":      "application/json",
+        "x-api-key":         ANTHROPIC_KEY,
+        "anthropic-version": "2023-06-01",
+        "Content-Length":    Buffer.byteLength(payload)
+      }
+    };
+
+    const apiReq = https.request(options, apiRes => {
+      let data = "";
+      apiRes.on("data", c => { data += c; });
+      apiRes.on("end", () => {
+        try {
+          const parsed  = JSON.parse(data);
+          const rawText = (parsed.content?.[0]?.text || "{}").replace(/```json|```/g,"").trim();
+          const result  = JSON.parse(rawText);
+          res.writeHead(200, {"Content-Type":"application/json"});
+          res.end(JSON.stringify({
+            specialty: result.specialty || "",
+            location:  result.location  || ""
+          }));
+        } catch(e) {
+          res.writeHead(200, {"Content-Type":"application/json"});
+          res.end(JSON.stringify({specialty:"", location:""}));
+        }
+      });
+    });
+
+    apiReq.on("error", () => {
+      res.writeHead(200, {"Content-Type":"application/json"});
+      res.end(JSON.stringify({specialty:"", location:""}));
+    });
+
+    apiReq.write(payload);
+    apiReq.end();
   });
 });
 
 server.listen(PORT, () => {
-  console.log(`ডাক্তার খুঁজি Voice Proxy running on port ${PORT}`);
+  console.log(`✅ ডাক্তার খুঁজি Voice Proxy — port ${PORT}`);
+  console.log(`🔑 API key: ${ANTHROPIC_KEY ? "set ✓" : "MISSING ✗"}`);
 });
